@@ -49,3 +49,5 @@ app.*.map.json
 backend/.env
 
 CLAUDE.md
+# Kotlin build cache
+/android/.kotlin/

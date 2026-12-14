@@ -90,6 +90,9 @@ class ReportApi {
   }
 
   /// 실패하면 한 번 더 시도한다 (Render가 잠에서 깨는 중일 때 대비).
+  ///
+  /// 단, 시간 초과는 다시 보내지 않는다. 서버는 아직 그 요청을 처리 중이라
+  /// 다시 보내면 Gemini 호출이 두 배로 늘고 기다리는 시간도 두 배가 된다.
   Future<CommentResult> _postWithRetry(
     String path,
     Map<String, dynamic> body,
@@ -99,6 +102,12 @@ class ReportApi {
     for (int attempt = 1; attempt <= 2; attempt++) {
       try {
         return await _post(path, body);
+      } on TimeoutException {
+        throw Exception(
+          '서버 응답이 ${timeout.inSeconds}초 안에 오지 않았습니다. 잠시 후 다시 시도해주세요.',
+        );
+      } on _NoRetryException catch (e) {
+        throw Exception(e.message);
       } on Exception catch (e) {
         lastError = e;
 
@@ -128,9 +137,14 @@ class ReportApi {
 
     if (response.statusCode == 404) {
       // 예전 서버에는 /chat_revise가 없다 → API_BASE_URL 설정을 확인하라고 안내
-      throw Exception(
+      throw _NoRetryException(
         '서버에 $path 기능이 없습니다. 새 서버 주소(API_BASE_URL)로 빌드했는지 확인해주세요.',
       );
+    }
+
+    if (response.statusCode >= 400 && response.statusCode < 500) {
+      // 요청 내용이 잘못된 경우: 다시 보내도 결과가 같다.
+      throw _NoRetryException('요청 오류 ${response.statusCode}: $decodedBody');
     }
 
     if (response.statusCode != 200) {
@@ -154,4 +168,14 @@ class ReportApi {
           : null,
     );
   }
+}
+
+/// 다시 보내도 소용없는 오류 (404, 잘못된 요청 등).
+class _NoRetryException implements Exception {
+  const _NoRetryException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }
